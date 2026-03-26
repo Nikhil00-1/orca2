@@ -18,15 +18,19 @@ interface QueueItem {
 interface PhotoSharingContextType {
   isSharing: boolean;
   activeGroupId: string | null;
-  startSharing: (groupId: string, uploaderName: string) => void;
+  sharingMode: 'public' | 'private';
+  startSharing: (groupId: string, uploaderName: string, mode?: 'public' | 'private') => void;
   stopSharing: () => void;
+  setSharingMode: (mode: 'public' | 'private') => void;
 }
 
 const PhotoSharingContext = createContext<PhotoSharingContextType>({
   isSharing: false,
   activeGroupId: null,
+  sharingMode: 'public',
   startSharing: () => {},
   stopSharing: () => {},
+  setSharingMode: () => {},
 });
 
 export const usePhotoSharingContext = () => useContext(PhotoSharingContext);
@@ -35,17 +39,20 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
   const [isSharing, setIsSharing] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [uploaderName, setUploaderName] = useState<string | null>(null);
+  const [sharingMode, setSharingMode] = useState<'public' | 'private'>('public');
 
   const subscriptionRef = useRef<any>(null);
   const uploadQueueRef = useRef<QueueItem[]>([]);
   const isUploadingRef = useRef<boolean>(false);
   const groupIdRef = useRef<string | null>(null);
   const uploaderNameRef = useRef<string | null>(null);
+  const sharingModeRef = useRef<'public' | 'private'>('public');
 
   useEffect(() => {
     groupIdRef.current = activeGroupId;
     uploaderNameRef.current = uploaderName;
-  }, [activeGroupId, uploaderName]);
+    sharingModeRef.current = sharingMode;
+  }, [activeGroupId, uploaderName, sharingMode]);
 
   const requestPermissions = async (): Promise<boolean> => {
     try {
@@ -107,7 +114,8 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
         await uploadAndSharePhoto(
           path,
           groupIdRef.current,
-          uploaderNameRef.current
+          uploaderNameRef.current,
+          sharingModeRef.current
         );
         console.log('✅ Upload success');
       } catch (error: any) {
@@ -117,7 +125,8 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
           await uploadAndSharePhoto(
             path,
             groupIdRef.current!,
-            uploaderNameRef.current!
+            uploaderNameRef.current!,
+            sharingModeRef.current
           );
           console.log('✅ Retry success');
         } catch (retryError: any) {
@@ -132,7 +141,7 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
     console.log('Queue complete');
   };
 
-  const startSharing = async (groupId: string, name: string) => {
+  const startSharing = async (groupId: string, name: string, mode: 'public' | 'private' = 'public') => {
     if (!PhotoDetectionModule) {
       Alert.alert('Error', 'Native module not found. Please rebuild app.');
       return;
@@ -149,6 +158,7 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
 
     setActiveGroupId(groupId);
     setUploaderName(name);
+    setSharingMode(mode);
     setIsSharing(true);
   };
 
@@ -156,6 +166,7 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
     setIsSharing(false);
     setActiveGroupId(null);
     setUploaderName(null);
+    setSharingMode('public');
   };
 
   useEffect(() => {
@@ -199,7 +210,7 @@ export const PhotoSharingProvider = ({ children }: { children: ReactNode }): Rea
   }, [isSharing, activeGroupId]);
 
   return (
-    <PhotoSharingContext.Provider value={{ isSharing, activeGroupId, startSharing, stopSharing }}>
+    <PhotoSharingContext.Provider value={{ isSharing, activeGroupId, sharingMode, startSharing, stopSharing, setSharingMode }}>
       {children}
     </PhotoSharingContext.Provider>
   );

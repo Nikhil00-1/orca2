@@ -17,11 +17,12 @@ import {
 } from 'react-native';
 import RNFS from 'react-native-fs';
 import { usePhotoSharingContext } from '../../hooks/usePhotoSharing';
-import { listenToGroupPhotos, Photo, deletePhotoForEveryone, deletePhotoForMe } from '../../services/photoService';
+import { listenToGroupPhotos, Photo, deletePhotoForEveryone, deletePhotoForMe, uploadAndSharePhoto } from '../../services/photoService';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { FirebaseAuth } from '../../services/firebase';
 import { Group } from '../../services/groupService';
 import LinearGradient from 'react-native-linear-gradient';
-import { AlertCircle, Camera as CameraIcon, Trash2, Download, Share, Lock, ScanFace, Users, CheckCircle2, X, CheckSquare } from 'lucide-react-native';
+import { AlertCircle, Camera as CameraIcon, Trash2, Download, Share, Lock, ScanFace, Users, CheckCircle2, X, CheckSquare, Globe, ShieldCheck } from 'lucide-react-native';
 
 const { width, height } = Dimensions.get('window');
 const PHOTO_SIZE = width / 3 - 4;
@@ -262,7 +263,7 @@ const PhotoViewer = ({
 const GroupGalleryScreen = ({ route, navigation }: any) => {
   const { group }: { group: Group } = route.params;
   const [photos, setPhotos] = useState<Photo[]>([]);
-  const { isSharing, activeGroupId, startSharing, stopSharing } = usePhotoSharingContext();
+  const { isSharing, activeGroupId, sharingMode, startSharing, stopSharing, setSharingMode } = usePhotoSharingContext();
   
   const sharingEnabled = isSharing && activeGroupId === group.groupId;
 
@@ -277,6 +278,7 @@ const GroupGalleryScreen = ({ route, navigation }: any) => {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDownloading, setBatchDownloading] = useState(false);
+  const [uploadingManual, setUploadingManual] = useState(false);
 
   const currentUser = FirebaseAuth.currentUser;
   const currentMember = group.members[currentUser?.uid || ''];
@@ -300,6 +302,41 @@ const GroupGalleryScreen = ({ route, navigation }: any) => {
   const filteredPhotos = receiveOnlyMyPhotos
     ? activePhotos.filter(p => p.faces?.includes(currentUser?.uid || ''))
     : activePhotos;
+
+  const handleManualUpload = async () => {
+    try {
+      const result = await launchImageLibrary({
+        mediaType: 'photo',
+        quality: 0.8,
+        includeExtra: true,
+      });
+
+      if (result.didCancel || !result.assets || result.assets.length === 0) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      if (!asset.uri) return;
+
+      setUploadingManual(true);
+      
+      // Use the existing upload and share logic
+      // This will trigger face detection and follow the current sharingMode
+      await uploadAndSharePhoto(
+        asset.uri.replace('file://', ''),
+        group.groupId,
+        currentMember?.name || 'Unknown',
+        sharingMode
+      );
+
+      Alert.alert('Success', 'Photo uploaded and shared successfully!');
+    } catch (error: any) {
+      console.error('Manual upload error:', error);
+      Alert.alert('Upload Failed', error.message || 'Something went wrong');
+    } finally {
+      setUploadingManual(false);
+    }
+  };
 
   const handleDeleteForEveryone = async (photo: Photo) => {
     try {
@@ -551,7 +588,7 @@ const GroupGalleryScreen = ({ route, navigation }: any) => {
           value={sharingEnabled}
           onValueChange={(val) => {
             if (val) {
-              startSharing(group.groupId, currentMember?.name || 'Unknown');
+              startSharing(group.groupId, currentMember?.name || 'Unknown', sharingMode);
             } else {
               if (activeGroupId === group.groupId) {
                 stopSharing();
@@ -562,6 +599,71 @@ const GroupGalleryScreen = ({ route, navigation }: any) => {
           thumbColor={sharingEnabled ? '#fff' : '#888'}
         />
       </View>
+
+      {/* Sharing Mode Toggle — only visible when sharing is active */}
+      {sharingEnabled && (
+        <View style={styles.toggleContainer}>
+          <View style={styles.toggleLeft}>
+            <View style={styles.toggleTitleRow}>
+              {sharingMode === 'private' ? <ShieldCheck color="#F59E0B" size={18} /> : <Globe color="#4CAF50" size={18} />}
+              <Text style={styles.toggleTitle}>
+                {sharingMode === 'private' ? 'Private Sharing' : 'Public Sharing'}
+              </Text>
+            </View>
+            <Text style={styles.toggleSubtitle}>
+              {sharingMode === 'private'
+                ? 'Only detected members receive photos'
+                : 'All group members receive photos'
+              }
+            </Text>
+          </View>
+          <View style={styles.modeButtonRow}>
+            <TouchableOpacity
+              style={[
+                styles.modeButton,
+                sharingMode === 'public' && styles.modeButtonActive,
+              ]}
+              onPress={() => setSharingMode('public')}
+            >
+              <Globe color={sharingMode === 'public' ? '#fff' : '#888'} size={14} />
+              <Text style={[styles.modeButtonText, sharingMode === 'public' && styles.modeButtonTextActive]}>Public</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.modeButton,
+                sharingMode === 'private' && styles.modeButtonActivePrivate,
+              ]}
+              onPress={() => setSharingMode('private')}
+            >
+              <ShieldCheck color={sharingMode === 'private' ? '#fff' : '#888'} size={14} />
+              <Text style={[styles.modeButtonText, sharingMode === 'private' && styles.modeButtonTextActive]}>Private</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Manual Upload Button — only visible when sharing is active */}
+      {sharingEnabled && (
+        <View style={styles.uploadContainer}>
+          <TouchableOpacity
+            style={[styles.uploadButton, uploadingManual && styles.uploadButtonDisabled]}
+            onPress={handleManualUpload}
+            disabled={uploadingManual}
+          >
+            {uploadingManual ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <>
+                <Share color="#fff" size={18} />
+                <Text style={styles.uploadButtonText}>Upload From Gallery</Text>
+              </>
+            )}
+          </TouchableOpacity>
+          {uploadingManual && (
+            <Text style={styles.uploadStatusText}>Processing & detecting faces...</Text>
+          )}
+        </View>
+      )}
 
       {/* Face Filter Toggle */}
       <View style={styles.toggleContainer}>
@@ -1008,6 +1110,72 @@ const styles = StyleSheet.create({
     color: '#3B82F6',
     fontSize: 11,
     fontWeight: '600',
+  },
+  modeButtonRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  modeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#222',
+    borderWidth: 1,
+    borderColor: '#444',
+  },
+  modeButtonActive: {
+    backgroundColor: '#4CAF50',
+    borderColor: '#4CAF50',
+  },
+  modeButtonActivePrivate: {
+    backgroundColor: '#F59E0B',
+    borderColor: '#F59E0B',
+  },
+  modeButtonText: {
+    color: '#888',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  modeButtonTextActive: {
+    color: '#fff',
+  },
+  uploadContainer: {
+    backgroundColor: '#1a1a1a',
+    marginHorizontal: 12,
+    marginTop: 12,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#333',
+    alignItems: 'center',
+    gap: 12,
+  },
+  uploadButton: {
+    backgroundColor: '#3B82F6',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 10,
+    width: '100%',
+  },
+  uploadButtonDisabled: {
+    opacity: 0.6,
+  },
+  uploadButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: 'bold',
+  },
+  uploadStatusText: {
+    color: '#3B82F6',
+    fontSize: 12,
+    fontWeight: '500',
   },
 });
 

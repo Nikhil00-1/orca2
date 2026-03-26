@@ -14,6 +14,7 @@ export interface Photo {
   faceProcessed?: boolean;
   faceCount?: number;
   deletedBy?: string[]; // UIDs of users who deleted it 'for me'
+  sharingMode?: 'public' | 'private'; // public = everyone, private = only detected faces
 }
 
 const getOptimizedUrl = (url: string): string => {
@@ -26,7 +27,8 @@ const getOptimizedUrl = (url: string): string => {
 export const uploadAndSharePhoto = async (
   photoPath: string,
   groupId: string,
-  uploaderName: string
+  uploaderName: string,
+  sharingMode: 'public' | 'private' = 'public'
 ): Promise<void> => {
   const currentUser = FirebaseAuth.currentUser;
   if (!currentUser) throw new Error('Not logged in');
@@ -78,6 +80,7 @@ export const uploadAndSharePhoto = async (
     faces: detectedUsers,
     faceProcessed: true,
     faceCount: detectedUsers.length,
+    sharingMode: sharingMode,
   });
 
   console.log('✅ Saved with key:', result.key);
@@ -110,19 +113,39 @@ export const listenToGroupPhotos = (
 
       const photos: Photo[] = [];
 
+      const currentUid = FirebaseAuth.currentUser?.uid || '';
+
       Object.entries(rawData).forEach(([key, value]: [string, any]) => {
         if (value && value.url) {
+          const mode = value.sharingMode || 'public';
+          const faces: string[] = value.faces || [];
+          const faceCount: number = value.faceCount || 0;
+          const uploadedBy: string = value.uploadedBy || '';
+
+          // Private sharing filter:
+          // - If private AND faces were detected, only show to uploader + detected users
+          // - If private AND no faces detected, show to everyone (fallback)
+          // - If public or missing, show to everyone (backward compatible)
+          if (mode === 'private' && faceCount > 0) {
+            const isUploader = uploadedBy === currentUid;
+            const isDetected = faces.includes(currentUid);
+            if (!isUploader && !isDetected) {
+              return; // skip this photo — user is not allowed to see it
+            }
+          }
+
           photos.push({
             id: key,
             url: getOptimizedUrl(value.url),
-            uploadedBy: value.uploadedBy || '',
+            uploadedBy: uploadedBy,
             uploaderName: value.uploaderName || 'Unknown',
             timestamp: value.timestamp || 0,
             groupId: value.groupId || groupId,
-            faces: value.faces || [],
+            faces: faces,
             faceProcessed: value.faceProcessed || false,
-            faceCount: value.faceCount || 0,
+            faceCount: faceCount,
             deletedBy: value.deletedBy || [],
+            sharingMode: mode,
           });
         }
       });
